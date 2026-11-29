@@ -2,8 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useThemeColors } from '../hooks/useThemeColors';
-import { RECORD_TYPES } from '../utils/constants';
-import { formatCost, formatDate, formatMileage } from '../utils/format';
+import { formatCost, formatDate, formatMileage, formatRecordType } from '../utils/format';
 
 const TYPE_ICONS = { maintenance: 'build', repair: 'hammer', inspection: 'clipboard' };
 
@@ -11,8 +10,6 @@ const TYPE_ICONS = { maintenance: 'build', repair: 'hammer', inspection: 'clipbo
 // the parent: only it has all the records needed to know if this reminder still counts.
 export default function RecordItem({ record, hasActiveReminder, onPress }) {
   const c = useThemeColors();
-  // Firestore stores the code ('maintenance'); show the label. Fallback: a doc edited by hand.
-  const typeLabel = RECORD_TYPES.find((t) => t.value === record.type)?.label ?? record.type;
 
   // Skip empty parts, so a record without a cost has no dangling " · ".
   const meta = [formatDate(record.date), formatMileage(record.mileage), formatCost(record.cost)]
@@ -38,7 +35,7 @@ export default function RecordItem({ record, hasActiveReminder, onPress }) {
           {record.title}
         </Text>
         <Text style={[styles.detail, { color: c.textMuted }]} numberOfLines={1}>
-          {typeLabel} · {record.category}
+          {formatRecordType(record.type)} · {record.category}
         </Text>
         <Text style={[styles.detail, { color: c.textMuted }]}>{meta}</Text>
       </View>
