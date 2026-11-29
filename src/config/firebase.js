@@ -1,6 +1,7 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, getReactNativePersistence, initializeAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 
 import { secureStorage } from '../services/secureStorage';
 
@@ -21,6 +22,7 @@ export const isFirebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseCon
 let app = null;
 let auth = null;
 let db = null;
+let storage = null;
 
 if (isFirebaseConfigured) {
   app = getApps().length ? getApp() : initializeApp(firebaseConfig);
@@ -35,6 +37,7 @@ if (isFirebaseConfigured) {
   }
 
   db = getFirestore(app);
+  storage = getStorage(app); // vehicle photos (Phase 7) and receipts (Phase 9)
 }
 
-export { app, auth, db };
+export { app, auth, db, storage };
