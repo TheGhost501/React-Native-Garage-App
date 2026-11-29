@@ -18,9 +18,13 @@ export const RECORD_CATEGORIES = [
   'Battery',
   'Filters',
   'Inspection',
+  'Engine',
+  'Suspension',
+  'Electronics',
   'Other',
+
 ];
 
-// Shown after every cost (Bulgaria uses the euro since 1 Jan 2026).
+// Shown after every cost
 // Amounts are stored as plain numbers, without a currency.
 export const CURRENCY = '€';
