@@ -128,7 +128,7 @@ export default function VehicleDetailsScreen({ navigation, route }) {
         <Text style={[styles.banner, { color: c.danger }]}>Couldn't refresh. Pull down to try again.</Text>
       )}
 
-      {/* Phase 7: the photo + "Change photo" go here */}
+      {/* Photo, or a car icon. Changing it happens in Edit vehicle. */}
       {vehicle.photoUrl ? (
         <Image source={{ uri: vehicle.photoUrl }} style={styles.photo} />
       ) : (

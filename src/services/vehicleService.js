@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 
 import { db } from '../config/firebase';
+import { deleteImage } from './storageService';
 
 // Every vehicle Firestore call lives here; screens never import firebase/firestore.
 // Path: users/{uid}/vehicles/{vehicleId}
@@ -70,10 +71,20 @@ export async function updateVehicle(uid, id, data) {
 // DELETE: Firestore doesn't delete subcollections with their parent, so the
 // records go in the same batch. All or nothing: no orphaned records.
 // (A batch allows 500 operations; one car's history stays far below that.)
+// The photo is read here too, so screens don't need to know about Storage.
 export async function deleteVehicle(uid, id) {
-  const recordsSnap = await getDocs(collection(vehicleDoc(uid, id), 'records'));
+  const [vehicleSnap, recordsSnap] = await Promise.all([
+    getDoc(vehicleDoc(uid, id)),
+    getDocs(collection(vehicleDoc(uid, id), 'records')),
+  ]);
+  const photoUrl = vehicleSnap.data()?.photoUrl ?? null;
+
   const batch = writeBatch(db);
   recordsSnap.forEach((r) => batch.delete(r.ref));
   batch.delete(vehicleDoc(uid, id));
   await batch.commit();
+
+  // After the commit: a failed batch must leave the car and its photo untouched.
+  // Best-effort (never throws). Receipt photos join this in Phase 9.
+  await deleteImage(photoUrl);
 }

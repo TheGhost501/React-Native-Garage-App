@@ -3,8 +3,8 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useThemeColors } from '../hooks/useThemeColors';
 
-// One vehicle in the Garage list. Photo comes in Phase 7 (placeholder icon until then),
-// the status badge in Phase 10 (see the marked spot below).
+// One vehicle in the Garage list: photo (or a car icon when there's none),
+// details, and the Phase 10 status badge (see the marked spot below).
 export default function VehicleCard({ vehicle, onPress }) {
   const c = useThemeColors();
 

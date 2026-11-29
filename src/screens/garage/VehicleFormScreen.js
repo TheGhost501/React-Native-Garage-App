@@ -1,5 +1,5 @@
 import { Picker } from '@react-native-picker/picker';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 
@@ -7,8 +7,10 @@ import AppButton from '../../components/AppButton';
 import CenteredMessage from '../../components/CenteredMessage';
 import FormField from '../../components/FormField';
 import FormScreen from '../../components/FormScreen';
+import PhotoPicker from '../../components/PhotoPicker';
 import { useAuth } from '../../contexts/AuthContext';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import { deleteImage, uploadImage } from '../../services/storageService';
 import { createVehicle, getVehicle, updateVehicle } from '../../services/vehicleService';
 import { FUEL_TYPES } from '../../utils/constants';
 import {
@@ -30,6 +32,9 @@ export default function VehicleFormScreen({ navigation, route }) {
   // Starts true in edit mode, so the empty form never flashes before the data arrives.
   const [loadingVehicle, setLoadingVehicle] = useState(isEdit);
   const [loadFailed, setLoadFailed] = useState(null); // 'notFound' | 'error' | null
+  // The photo URL as loaded, so a replaced or removed photo can be deleted from
+  // Storage after saving. A ref: it never needs to re-render anything.
+  const originalPhotoUrl = useRef(null);
 
   const {
     control,
@@ -47,6 +52,7 @@ export default function VehicleFormScreen({ navigation, route }) {
       plate: '',
       currentMileage: '',
       fuelType: FUEL_TYPES[0],
+      photo: null, // local file:// URI (new pick) or https URL (already uploaded)
     },
     mode: 'onTouched',
   });
@@ -68,6 +74,7 @@ export default function VehicleFormScreen({ navigation, route }) {
         }
         // Inputs need strings. Guards: a document edited by hand in the console
         // may miss a field or hold a fuel type the Picker doesn't have.
+        originalPhotoUrl.current = v.photoUrl ?? null;
         reset({
           make: v.make ?? '',
           model: v.model ?? '',
@@ -75,6 +82,7 @@ export default function VehicleFormScreen({ navigation, route }) {
           plate: v.plate ?? '',
           currentMileage: String(v.currentMileage ?? ''),
           fuelType: FUEL_TYPES.includes(v.fuelType) ? v.fuelType : FUEL_TYPES[0],
+          photo: v.photoUrl ?? null,
         });
       } catch (e) {
         if (active) setLoadFailed('error');
@@ -90,28 +98,50 @@ export default function VehicleFormScreen({ navigation, route }) {
   }, [isEdit, vehicleId, user.uid, reset]);
 
   // Convert here, not in the form: Firestore must get numbers, or sorting and
-  // comparisons break. `await` keeps isSubmitting true → spinner + no double tap.
-  // Both modes send exactly these six fields, never the loaded object, so id,
-  // createdAt, photoUrl and the nextService* fields are never written back.
+  // comparisons break. `await` keeps isSubmitting true for the upload AND the
+  // save → spinner + no double tap the whole time.
+  // Both modes send exactly these seven fields, never the loaded object, so id,
+  // createdAt and the nextService* fields are never written back.
   const onSubmit = async (values) => {
-    const data = {
-      make: values.make.trim(),
-      model: values.model.trim(),
-      year: Number(values.year),
-      plate: values.plate.trim().toUpperCase(),
-      currentMileage: Number(values.currentMileage),
-      fuelType: values.fuelType,
-    };
+    let uploadedUrl = null; // set only if this submit uploaded a new file
 
     try {
+      // 1. Upload first: Firestore must only ever store a URL that exists.
+      // An https value is the already-uploaded photo, so it's kept as is.
+      let photoUrl = values.photo ?? null;
+      if (photoUrl && !photoUrl.startsWith('http')) {
+        photoUrl = await uploadImage(user.uid, photoUrl);
+        uploadedUrl = photoUrl;
+      }
+
+      const data = {
+        make: values.make.trim(),
+        model: values.model.trim(),
+        year: Number(values.year),
+        plate: values.plate.trim().toUpperCase(),
+        currentMileage: Number(values.currentMileage),
+        fuelType: values.fuelType,
+        photoUrl,
+      };
+
+      // 2. Save.
       if (isEdit) {
         await updateVehicle(user.uid, vehicleId, data);
       } else {
         await createVehicle(user.uid, data);
       }
+
+      // 3. Only now delete the old file (replaced or removed). Before the save,
+      // a failure would leave the vehicle pointing at a deleted photo.
+      // Not awaited: deleteImage never throws, and the user shouldn't wait for it.
+      const oldUrl = originalPhotoUrl.current;
+      if (oldUrl && oldUrl !== photoUrl) deleteImage(oldUrl);
+
       navigation.goBack(); // pop the form so Back can't return to it
     } catch (e) {
-      // Stay on the form so the user's input isn't lost.
+      // The upload worked but the save didn't → nothing points at the new file.
+      if (uploadedUrl) deleteImage(uploadedUrl);
+      // Stay on the form so the user's input (and picked photo) isn't lost.
       Alert.alert('Could not save', e.message);
     }
   };
@@ -137,6 +167,20 @@ export default function VehicleFormScreen({ navigation, route }) {
 
   return (
     <FormScreen>
+      {/* Native feature: camera / gallery. Optional, so no rules. */}
+      <Controller
+        control={control}
+        name="photo"
+        render={({ field: { value, onChange } }) => (
+          <PhotoPicker
+            label="Photo (optional)"
+            value={value}
+            onChange={onChange}
+            disabled={isSubmitting}
+          />
+        )}
+      />
+
       <Controller
         control={control}
         name="make"
