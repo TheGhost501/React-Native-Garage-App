@@ -59,3 +59,28 @@ export const mileageRules = {
   required: 'Mileage is required',
   validate: (v) => checkWholeNumber(v, 0, 2_000_000, 'Mileage must be between 0 and 2,000,000 km'),
 };
+
+// Service-record form
+export const titleRules = {
+  required: 'Title is required',
+  validate: (v) => {
+    const len = v.trim().length; // "   " must not pass as 3 characters
+    if (len < 3) return 'At least 3 characters';
+    if (len > 60) return 'At most 60 characters';
+    return true;
+  },
+};
+
+// A Bulgarian (or German...) decimal-pad shows "," as the decimal key.
+// Used by the rule AND by the submit handler, so Number() gets "45.90".
+export const normalizeAmount = (v) => v.trim().replace(',', '.');
+
+// Optional: empty passes. Accepts "45", "45.9", "45.90", "45,90".
+export const costRules = {
+  validate: (v) =>
+    !v.trim() || /^\d+(\.\d{1,2})?$/.test(normalizeAmount(v)) || 'Enter an amount like 45.90',
+};
+
+// Compare calendar days, not milliseconds: the date picker keeps the time of
+// the value it opened with, so two "same day" dates can differ by a few ms.
+export const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
