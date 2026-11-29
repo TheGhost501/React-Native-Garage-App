@@ -87,7 +87,7 @@ export async function getHighestRecordMileage(uid, vehicleId) {
   return snap.empty ? null : (snap.docs[0].data().mileage ?? null);
 }
 
-// Profile stats: how many cars, and what their records cost in total.
+// Profile stats: how many cars and records, and what the records cost in total.
 // One listVehicles, then every car's records in parallel (one wait, not N).
 // costCount lets the screen show "—" instead of a misleading "0.00 €"
 // when nothing has a cost yet (same rule as VehicleDetails' Total spent).
@@ -108,7 +108,9 @@ export async function getGarageStats(uid) {
       }
     }
   }
-  return { vehicleCount: vehicles.length, totalCost, costCount };
+  // Every snapshot is already loaded, so the record count costs no extra read.
+  const recordCount = snaps.reduce((n, snap) => n + snap.size, 0);
+  return { vehicleCount: vehicles.length, recordCount, totalCost, costCount };
 }
 
 // POST: the record and the vehicle update go in ONE batch, so they land
