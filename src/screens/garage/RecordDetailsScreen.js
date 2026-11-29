@@ -197,7 +197,12 @@ export default function RecordDetailsScreen({ navigation, route }) {
             accessibilityRole="imagebutton"
             accessibilityLabel="Open receipt full screen"
           >
-            <Image source={{ uri: record.receiptPhotoUrl }} style={styles.receipt} />
+            {/* contain: a tall receipt shows whole inside the 4:3 frame */}
+            <Image
+              source={{ uri: record.receiptPhotoUrl }}
+              style={[styles.receipt, { backgroundColor: c.background }]}
+              resizeMode="contain"
+            />
           </Pressable>
         ) : (
           <Text style={mutedStyle}>No receipt</Text>

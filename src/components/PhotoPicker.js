@@ -4,19 +4,25 @@ import { Alert, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-
 
 import { useThemeColors } from '../hooks/useThemeColors';
 
-const PICKER_OPTIONS = {
-  mediaTypes: ['images'],
-  allowsEditing: true,
-  aspect: [4, 3],
-  quality: 0.6, // keeps files small (faster upload, less Storage)
-};
-
 // Photo field: shows the image (local file:// or remote https URI) or a placeholder.
 // `value` is the URI or null; `onChange` gets the new local URI, or null on remove.
 // Doesn't upload anything: the form decides when to upload (on submit).
-// Reused for receipt photos in Phase 9.
-export default function PhotoPicker({ value, onChange, label = 'Photo', disabled = false }) {
+// `aspect` is the crop shape: [4, 3] for car photos, [3, 4] for (tall) receipts.
+export default function PhotoPicker({
+  value,
+  onChange,
+  label = 'Photo',
+  disabled = false,
+  aspect = [4, 3],
+}) {
   const c = useThemeColors();
+
+  const pickerOptions = {
+    mediaTypes: ['images'],
+    allowsEditing: true,
+    aspect,
+    quality: 0.6, // keeps files small (faster upload, less Storage)
+  };
 
   // Permission denied → explain. If Android won't show the prompt again,
   // the only way back is the app's settings page, so offer a shortcut there.
@@ -35,7 +41,7 @@ export default function PhotoPicker({ value, onChange, label = 'Photo', disabled
       const { granted, canAskAgain } = await requestPermission();
       if (!granted) return explainDenied(what, canAskAgain);
 
-      const result = await launch(PICKER_OPTIONS);
+      const result = await launch(pickerOptions);
       if (!result.canceled) onChange(result.assets[0].uri);
     } catch (e) {
       // e.g. no camera on the device
@@ -78,7 +84,8 @@ export default function PhotoPicker({ value, onChange, label = 'Photo', disabled
         ]}
       >
         {value ? (
-          <Image source={{ uri: value }} style={styles.image} />
+          // contain: a 4:3 photo fills the frame exactly; a tall receipt shows whole, not cut off
+          <Image source={{ uri: value }} style={styles.image} resizeMode="contain" />
         ) : (
           <View style={styles.placeholder}>
             <Ionicons name="camera-outline" size={40} color={c.textMuted} />

@@ -1,6 +1,6 @@
 import { Picker } from '@react-native-picker/picker';
 import Slider from '@react-native-community/slider';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { StyleSheet, Switch, Text, View } from 'react-native';
 
@@ -9,9 +9,11 @@ import CenteredMessage from '../../components/CenteredMessage';
 import DateField from '../../components/DateField';
 import FormField from '../../components/FormField';
 import FormScreen from '../../components/FormScreen';
+import PhotoPicker from '../../components/PhotoPicker';
 import { useAuth } from '../../contexts/AuthContext';
 import { useThemeColors } from '../../hooks/useThemeColors';
-import { createRecord } from '../../services/recordService';
+import { createRecord, getRecord, updateRecord } from '../../services/recordService';
+import { deleteImage, uploadImage } from '../../services/storageService';
 import { getVehicle } from '../../services/vehicleService';
 import { RECORD_CATEGORIES, RECORD_TYPES } from '../../utils/constants';
 import {
@@ -27,6 +29,10 @@ const addDays = (d, days) => {
   copy.setDate(copy.getDate() + days);
   return copy;
 };
+
+// The slider's range and step (edit mode: a value edited by hand in the
+// console must not put the slider out of range).
+const clampInterval = (km) => Math.min(30000, Math.max(1000, Math.round(km / 1000) * 1000));
 
 // A function, not a constant: `new Date()` must be "today" when the form
 // opens, not when the module was first loaded.
@@ -45,20 +51,36 @@ const makeDefaults = () => {
     setsReminder: false,
     interval: 15000, // km until the next service; only nextDueMileage is saved
     nextDueDate: nextYear,
+    receipt: null, // local file:// URI (new pick) or https URL (already uploaded)
   };
 };
 
-// Add mode: { vehicleId }. Edit mode ({ vehicleId, recordId }) comes in Phase 9.
+const LOAD_FAILED = {
+  vehicle: ['Vehicle not found', 'It may have been deleted.'],
+  record: ['Record not found', 'It may have been deleted.'],
+  error: ["Couldn't load this record", 'Check your internet connection and try again.'],
+};
+
+// Add mode: { vehicleId }. Edit mode: { vehicleId, recordId } (pre-filled, saves with updateRecord).
 export default function RecordFormScreen({ navigation, route }) {
   const { user } = useAuth();
   const c = useThemeColors();
   const { vehicleId } = route.params;
+  const recordId = route.params?.recordId;
+  const isEdit = Boolean(recordId);
 
   // The vehicle is needed for the mileage default and the name at the top.
-  // (createRecord reads it again itself, fresh, right before saving.)
+  // (The service reads it again itself, fresh, right before saving.)
   const [vehicle, setVehicle] = useState(null);
   const [loadingVehicle, setLoadingVehicle] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(null); // 'notFound' | 'error' | null
+  const [loadFailed, setLoadFailed] = useState(null); // 'vehicle' | 'record' | 'error' | null
+  // The receipt URL as loaded, so a replaced or removed receipt can be deleted
+  // from Storage after saving. A ref: it never needs to re-render anything.
+  const originalReceiptUrl = useRef(null);
+  // A stored category that's no longer in the list (renamed, or edited in the
+  // console) stays selectable, so saving never changes it behind the user's back.
+  const [extraCategory, setExtraCategory] = useState(null);
+  const categories = extraCategory ? [...RECORD_CATEGORIES, extraCategory] : RECORD_CATEGORIES;
 
   const {
     control,
@@ -76,21 +98,59 @@ export default function RecordFormScreen({ navigation, route }) {
   const [setsReminder, serviceDate] = watch(['setsReminder', 'date']);
 
   // Load once. useEffect, not useFocusEffect: a refocus must not wipe what
-  // the user has typed. defaultValues were read before the car arrived, so
-  // the mileage default goes in with reset().
+  // the user has typed. defaultValues were read before the data arrived, so
+  // the loaded values go in with reset().
   useEffect(() => {
     let active = true; // ignore a late answer if the user already left
 
-    const loadVehicle = async () => {
+    const loadData = async () => {
       try {
-        const v = await getVehicle(user.uid, vehicleId);
+        // In parallel: one wait instead of two. The record is fetched by its
+        // id, not passed in the route params (params should be small ids, and
+        // a passed record could be out of date).
+        const [v, r] = await Promise.all([
+          getVehicle(user.uid, vehicleId),
+          isEdit ? getRecord(user.uid, vehicleId, recordId) : null,
+        ]);
         if (!active) return;
         if (!v) {
-          setLoadFailed('notFound');
+          setLoadFailed('vehicle');
+          return;
+        }
+        if (isEdit && !r) {
+          setLoadFailed('record');
           return;
         }
         setVehicle(v);
-        reset({ ...makeDefaults(), mileage: String(v.currentMileage ?? '') });
+
+        const defaults = makeDefaults();
+        if (!isEdit) {
+          reset({ ...defaults, mileage: String(v.currentMileage ?? '') });
+          return;
+        }
+
+        // Inputs need strings; the DateFields need Dates (getRecord already
+        // converted the Timestamps). Guards: a doc edited by hand may miss a field.
+        originalReceiptUrl.current = r.receiptPhotoUrl ?? null;
+        if (r.category && !RECORD_CATEGORIES.includes(r.category)) setExtraCategory(r.category);
+        reset({
+          type: RECORD_TYPES.some((t) => t.value === r.type) ? r.type : defaults.type,
+          category: r.category ?? defaults.category,
+          title: r.title ?? '',
+          date: r.date ?? defaults.date,
+          mileage: String(r.mileage ?? ''),
+          cost: typeof r.cost === 'number' ? String(r.cost) : '',
+          notes: r.notes ?? '',
+          setsReminder: Boolean(r.setsReminder),
+          // Only nextDueMileage is stored; the slider shows the distance to it.
+          interval:
+            typeof r.nextDueMileage === 'number' && typeof r.mileage === 'number'
+              ? clampInterval(r.nextDueMileage - r.mileage)
+              : defaults.interval,
+          // Reminder off → a year from today, so switching it on shows a sensible date.
+          nextDueDate: r.nextDueDate ?? defaults.nextDueDate,
+          receipt: r.receiptPhotoUrl ?? null,
+        });
       } catch (e) {
         if (active) setLoadFailed('error');
       } finally {
@@ -98,20 +158,32 @@ export default function RecordFormScreen({ navigation, route }) {
       }
     };
 
-    loadVehicle();
+    loadData();
     return () => {
       active = false;
     };
-  }, [vehicleId, user.uid, reset]);
+  }, [isEdit, vehicleId, recordId, user.uid, reset]);
 
   // Convert here, not in the form: Firestore must get numbers and Dates.
-  // `await` keeps isSubmitting true → spinner + no double tap.
+  // `await` keeps isSubmitting true for the upload AND the save → spinner + no double tap.
+  // Both modes send exactly these fields, never the loaded record, so id and
+  // createdAt are never written back.
   const onSubmit = async (values) => {
+    let uploadedUrl = null; // set only if this submit uploaded a new file
+
     try {
+      // 1. Upload first: Firestore must only ever store a URL that exists.
+      // An https value is the already-uploaded receipt, so it's kept as is.
+      let receiptPhotoUrl = values.receipt ?? null;
+      if (receiptPhotoUrl && !receiptPhotoUrl.startsWith('http')) {
+        receiptPhotoUrl = await uploadImage(user.uid, receiptPhotoUrl);
+        uploadedUrl = receiptPhotoUrl;
+      }
+
       const mileage = Number(values.mileage);
       const cost = values.cost.trim() ? Number(normalizeAmount(values.cost)) : null;
 
-      await createRecord(user.uid, vehicleId, {
+      const data = {
         type: values.type,
         category: values.category,
         title: values.title.trim(),
@@ -122,10 +194,27 @@ export default function RecordFormScreen({ navigation, route }) {
         setsReminder: values.setsReminder,
         nextDueDate: values.setsReminder ? values.nextDueDate : null,
         nextDueMileage: values.setsReminder ? mileage + values.interval : null,
-      });
+        receiptPhotoUrl,
+      };
 
-      navigation.goBack(); // VehicleDetails reloads on focus → new mileage shows
+      // 2. Save. Either way the service re-reads the vehicle and recalculates
+      // its reminder from all the records.
+      if (isEdit) {
+        await updateRecord(user.uid, vehicleId, recordId, data);
+      } else {
+        await createRecord(user.uid, vehicleId, data);
+      }
+
+      // 3. Only now delete the old receipt (replaced or removed). Before the
+      // save, a failure would leave the record pointing at a deleted file.
+      // Not awaited: deleteImage never throws, and the user shouldn't wait for it.
+      const oldUrl = originalReceiptUrl.current;
+      if (oldUrl && oldUrl !== receiptPhotoUrl) deleteImage(oldUrl);
+
+      navigation.goBack(); // RecordDetails / VehicleDetails reload on focus
     } catch (e) {
+      // The upload worked but the save didn't → nothing points at the new file.
+      if (uploadedUrl) deleteImage(uploadedUrl);
       // Stay on the form so nothing typed is lost. RHF clears root on the next submit.
       setError('root', {
         message: "Couldn't save the record. Check your connection and try again.",
@@ -138,14 +227,11 @@ export default function RecordFormScreen({ navigation, route }) {
   }
 
   if (loadFailed) {
+    const [title, message] = LOAD_FAILED[loadFailed];
     return (
       <CenteredMessage
-        title={loadFailed === 'notFound' ? 'Vehicle not found' : "Couldn't load this vehicle"}
-        message={
-          loadFailed === 'notFound'
-            ? 'It may have been deleted.'
-            : 'Check your internet connection and try again.'
-        }
+        title={title}
+        message={message}
         actionLabel="Go back"
         onAction={() => navigation.goBack()}
       />
@@ -198,7 +284,7 @@ export default function RecordFormScreen({ navigation, route }) {
                 dropdownIconColor={c.text}
                 accessibilityLabel="Category"
               >
-                {RECORD_CATEGORIES.map((cat) => (
+                {categories.map((cat) => (
                   <Picker.Item key={cat} label={cat} value={cat} />
                 ))}
               </Picker>
@@ -305,6 +391,22 @@ export default function RecordFormScreen({ navigation, route }) {
         )}
       />
 
+      {/* Native feature: camera / gallery. Optional, so no rules.
+          Receipts are tall, so the crop is portrait (3:4). */}
+      <Controller
+        control={control}
+        name="receipt"
+        render={({ field: { value, onChange } }) => (
+          <PhotoPicker
+            label="Receipt photo (optional)"
+            aspect={[3, 4]}
+            value={value}
+            onChange={onChange}
+            disabled={isSubmitting}
+          />
+        )}
+      />
+
       {/* Non-text input: Switch. */}
       <Controller
         control={control}
@@ -381,7 +483,11 @@ export default function RecordFormScreen({ navigation, route }) {
         <Text style={[styles.submitError, { color: c.danger }]}>{errors.root.message}</Text>
       )}
 
-      <AppButton title="Save record" onPress={handleSubmit(onSubmit)} loading={isSubmitting} />
+      <AppButton
+        title={isEdit ? 'Save changes' : 'Save record'}
+        onPress={handleSubmit(onSubmit)}
+        loading={isSubmitting}
+      />
     </FormScreen>
   );
 }
