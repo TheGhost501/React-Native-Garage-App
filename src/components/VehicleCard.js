@@ -2,9 +2,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useThemeColors } from '../hooks/useThemeColors';
+import { getVehicleStatus } from '../utils/vehicleStatus';
+import StatusBadge from './StatusBadge';
 
 // One vehicle in the Garage list: photo (or a car icon when there's none),
-// details, and the Phase 10 status badge (see the marked spot below).
+// details, and its service status badge.
 export default function VehicleCard({ vehicle, onPress }) {
   const c = useThemeColors();
 
@@ -37,7 +39,10 @@ export default function VehicleCard({ vehicle, onPress }) {
             ? `${vehicle.currentMileage.toLocaleString()} km`
             : 'Mileage not set'}
         </Text>
-        {/* Phase 10: status badge (OK / Due soon / Overdue) goes here */}
+        {/* Worked out on every render from `now`: never stored, it changes daily */}
+        <View style={styles.badge}>
+          <StatusBadge status={getVehicleStatus(vehicle).status} />
+        </View>
       </View>
 
       <Ionicons name="chevron-forward" size={20} color={c.textMuted} />
@@ -60,4 +65,5 @@ const styles = StyleSheet.create({
   info: { flex: 1, gap: 2 },
   title: { fontSize: 16, fontWeight: '700' },
   detail: { fontSize: 14 },
+  badge: { marginTop: 4 },
 });

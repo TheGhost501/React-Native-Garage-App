@@ -6,12 +6,14 @@ import { Alert, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react
 import AppButton from '../../components/AppButton';
 import CenteredMessage from '../../components/CenteredMessage';
 import RecordItem from '../../components/RecordItem';
+import StatusBadge from '../../components/StatusBadge';
 import { useAuth } from '../../contexts/AuthContext';
 import { useThemeColors } from '../../hooks/useThemeColors';
 import { listRecords } from '../../services/recordService';
 import { deleteVehicle, getVehicle } from '../../services/vehicleService';
 import { formatCost, formatDate, formatMileage } from '../../utils/format';
 import { getActiveReminders } from '../../utils/reminders';
+import { getVehicleStatus } from '../../utils/vehicleStatus';
 
 export default function VehicleDetailsScreen({ navigation, route }) {
   const { vehicleId } = route.params;
@@ -152,9 +154,13 @@ export default function VehicleDetailsScreen({ navigation, route }) {
         </View>
       )}
 
-      <Text style={[styles.title, { color: c.text }]}>
-        {vehicle.make} {vehicle.model}
-      </Text>
+      {/* flexWrap: a long name pushes the badge to the next line instead of squashing the title */}
+      <View style={styles.titleRow}>
+        <Text style={[styles.title, { color: c.text }]}>
+          {vehicle.make} {vehicle.model}
+        </Text>
+        <StatusBadge status={getVehicleStatus(vehicle).status} />
+      </View>
 
       <View style={[styles.card, { backgroundColor: c.surface, borderColor: c.border }]}>
         {rows.map(([label, value]) => (
@@ -253,7 +259,14 @@ const styles = StyleSheet.create({
   banner: { textAlign: 'center', fontSize: 14 },
   photo: { width: '100%', height: 200, borderRadius: 12 },
   placeholder: { alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
-  title: { fontSize: 22, fontWeight: '700' },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    flexWrap: 'wrap',
+  },
+  title: { fontSize: 22, fontWeight: '700', flexShrink: 1 }, // a name wider than the screen wraps instead of overflowing
   card: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 8 },
   cardTitle: { fontSize: 16, fontWeight: '700', paddingVertical: 8 },
   row: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, gap: 12 },
