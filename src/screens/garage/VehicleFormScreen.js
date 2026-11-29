@@ -10,6 +10,7 @@ import FormScreen from '../../components/FormScreen';
 import PhotoPicker from '../../components/PhotoPicker';
 import { useAuth } from '../../contexts/AuthContext';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import { getHighestRecordMileage } from '../../services/recordService';
 import { deleteImage, uploadImage } from '../../services/storageService';
 import { createVehicle, getVehicle, updateVehicle } from '../../services/vehicleService';
 import { FUEL_TYPES } from '../../utils/constants';
@@ -35,6 +36,26 @@ export default function VehicleFormScreen({ navigation, route }) {
   // The photo URL as loaded, so a replaced or removed photo can be deleted from
   // Storage after saving. A ref: it never needs to re-render anything.
   const originalPhotoUrl = useRef(null);
+  // Edit mode: the highest mileage on this car's records (null = no records).
+  // The mileage can't go below it. A ref, read by `validate` at check time.
+  const highestRecordMileage = useRef(null);
+
+  // mileageRules (whole number, 0–2,000,000) first, then the record check.
+  // Typos can still be fixed down to the highest record; a wrong record
+  // itself is fixed by editing the record.
+  const currentMileageRules = {
+    ...mileageRules,
+    validate: (v) => {
+      const base = mileageRules.validate(v);
+      if (base !== true) return base;
+      const min = highestRecordMileage.current;
+      return (
+        min == null ||
+        Number(v) >= min ||
+        `Can't be lower than your service records (${min.toLocaleString()} km)`
+      );
+    },
+  };
 
   const {
     control,
@@ -66,8 +87,13 @@ export default function VehicleFormScreen({ navigation, route }) {
 
     const loadVehicle = async () => {
       try {
-        const v = await getVehicle(user.uid, vehicleId);
+        // In parallel: one wait instead of two.
+        const [v, maxRecordMileage] = await Promise.all([
+          getVehicle(user.uid, vehicleId),
+          getHighestRecordMileage(user.uid, vehicleId),
+        ]);
         if (!active) return;
+        highestRecordMileage.current = maxRecordMileage;
         if (!v) {
           setLoadFailed('notFound');
           return;
@@ -265,7 +291,7 @@ export default function VehicleFormScreen({ navigation, route }) {
       <Controller
         control={control}
         name="currentMileage"
-        rules={mileageRules}
+        rules={currentMileageRules}
         render={({ field: { value, onChange, onBlur, ref } }) => (
           <FormField
             ref={ref}
