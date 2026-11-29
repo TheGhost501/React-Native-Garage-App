@@ -1,13 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import { useCallback, useLayoutEffect, useState } from 'react';
-import { Alert, Image, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { Alert, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import AppButton from '../../components/AppButton';
 import CenteredMessage from '../../components/CenteredMessage';
+import RecordItem from '../../components/RecordItem';
 import { useAuth } from '../../contexts/AuthContext';
 import { useThemeColors } from '../../hooks/useThemeColors';
+import { listRecords } from '../../services/recordService';
 import { deleteVehicle, getVehicle } from '../../services/vehicleService';
+import { formatCost, formatDate, formatMileage } from '../../utils/format';
+import { getActiveReminders } from '../../utils/reminders';
 
 export default function VehicleDetailsScreen({ navigation, route }) {
   const { vehicleId } = route.params;
@@ -15,6 +19,7 @@ export default function VehicleDetailsScreen({ navigation, route }) {
   const c = useThemeColors();
 
   const [vehicle, setVehicle] = useState(null); // null = not loaded yet OR not found; `loading` tells them apart
+  const [records, setRecords] = useState([]); // the service history, newest first
   const [loading, setLoading] = useState(true); // first load only → full-screen spinner
   const [refreshing, setRefreshing] = useState(false); // pull-to-refresh spinner
   const [error, setError] = useState(null);
@@ -24,8 +29,14 @@ export default function VehicleDetailsScreen({ navigation, route }) {
   // so a refresh after a console delete lands on "Vehicle not found".
   const load = useCallback(async () => {
     try {
-      const data = await getVehicle(user.uid, vehicleId);
-      setVehicle(data);
+      // In parallel: one wait instead of two. Either failing → the error state,
+      // so the screen never shows a car with an empty history by mistake.
+      const [v, recs] = await Promise.all([
+        getVehicle(user.uid, vehicleId),
+        listRecords(user.uid, vehicleId),
+      ]);
+      setVehicle(v);
+      setRecords(recs);
       setError(null); // only after success (see the list screen)
     } catch (e) {
       setError(e);
@@ -35,7 +46,7 @@ export default function VehicleDetailsScreen({ navigation, route }) {
     }
   }, [user.uid, vehicleId]);
 
-  // Reloads when coming back from the edit form.
+  // Reloads when coming back from a form or a record's details.
   useFocusEffect(
     useCallback(() => {
       load();
@@ -49,6 +60,11 @@ export default function VehicleDetailsScreen({ navigation, route }) {
     }
   }, [navigation, vehicle]);
 
+  // Before any early return (rules of hooks). Recalculated only when records change.
+  // Every active reminder, soonest first; the first is the vehicle's next service.
+  const reminders = useMemo(() => getActiveReminders(records), [records]);
+  const reminderIds = useMemo(() => new Set(reminders.map((r) => r.id)), [reminders]);
+
   const onRefresh = () => {
     setRefreshing(true);
     load();
@@ -58,6 +74,8 @@ export default function VehicleDetailsScreen({ navigation, route }) {
     setLoading(true);
     load();
   };
+
+  const openRecord = (recordId) => navigation.navigate('RecordDetails', { vehicleId, recordId });
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -102,27 +120,24 @@ export default function VehicleDetailsScreen({ navigation, route }) {
     );
   }
 
+  // Total spent: only records with a cost. None → "—", not a misleading "0.00 €".
+  const costs = records.filter((r) => typeof r.cost === 'number');
+  const totalCost = costs.reduce((sum, r) => sum + r.cost, 0);
+
   const rows = [
     ['Year', vehicle.year],
     ['Licence plate', vehicle.plate],
     ['Fuel type', vehicle.fuelType],
-    [
-      'Mileage',
-      // Guard: a document edited by hand may lack the field
-      typeof vehicle.currentMileage === 'number'
-        ? `${vehicle.currentMileage.toLocaleString()} km`
-        : 'Not set',
-    ],
+    // Guard (inside formatMileage): a document edited by hand may lack the field
+    ['Mileage', formatMileage(vehicle.currentMileage) || 'Not set'],
+    ['Total spent', costs.length ? formatCost(totalCost) : '—'],
   ];
 
-  return (
-    <ScrollView
-      style={{ backgroundColor: c.background }}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[c.primary]} tintColor={c.primary} />
-      }
-    >
+  // A JSX element, not a `const Header = () => …` component: a component defined
+  // in here would be a new type on every render, so React would remount it
+  // (flickering photo). An element just re-renders.
+  const header = (
+    <View style={styles.header}>
       {/* A refresh failed but the vehicle is still on screen: keep it and say so. */}
       {error && (
         <Text style={[styles.banner, { color: c.danger }]}>Couldn't refresh. Pull down to try again.</Text>
@@ -150,8 +165,6 @@ export default function VehicleDetailsScreen({ navigation, route }) {
         ))}
       </View>
 
-      {/* Phase 9: the service records list goes here */}
-
       <View style={styles.actions}>
         <AppButton
           title="Add service record"
@@ -162,21 +175,96 @@ export default function VehicleDetailsScreen({ navigation, route }) {
           variant="secondary"
           onPress={() => navigation.navigate('VehicleForm', { vehicleId })}
         />
-        <AppButton title="Delete vehicle" variant="danger" onPress={confirmDelete} loading={deleting} />
       </View>
-    </ScrollView>
+
+      {/* Every active reminder, soonest first. Hidden when there are none. */}
+      {reminders.length > 0 && (
+        <View style={[styles.card, { backgroundColor: c.surface, borderColor: c.border }]}>
+          <Text style={[styles.cardTitle, { color: c.text }]}>Reminders</Text>
+          {reminders.map((r, i) => (
+            <Pressable
+              key={r.id}
+              onPress={() => openRecord(r.id)}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.reminderRow, pressed && styles.pressed]}
+            >
+              <Ionicons
+                name={i === 0 ? 'notifications' : 'notifications-outline'}
+                size={18}
+                color={c.primary}
+              />
+              <View style={styles.reminderInfo}>
+                <Text style={[styles.reminderTitle, { color: c.text }]}>
+                  {r.category}
+                  {i === 0 ? ' · next' : ''}
+                </Text>
+                <Text style={[styles.reminderDue, { color: c.textMuted }]}>
+                  Due {formatDate(r.nextDueDate)}
+                  {typeof r.nextDueMileage === 'number'
+                    ? ` or at ${formatMileage(r.nextDueMileage)}`
+                    : ''}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={c.textMuted} />
+            </Pressable>
+          ))}
+        </View>
+      )}
+
+      <Text style={[styles.sectionTitle, { color: c.text }]}>Service history</Text>
+    </View>
+  );
+
+  // One FlatList for the whole screen: everything above the history is its
+  // header. Never a FlatList inside a ScrollView (both scroll vertically, so the
+  // list loses its lazy rendering and React Native warns).
+  return (
+    <FlatList
+      data={records}
+      keyExtractor={(r) => r.id}
+      renderItem={({ item }) => (
+        <RecordItem
+          record={item}
+          hasActiveReminder={reminderIds.has(item.id)}
+          onPress={() => openRecord(item.id)}
+        />
+      )}
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+      style={{ backgroundColor: c.background }}
+      contentContainerStyle={styles.content}
+      ListHeaderComponent={header}
+      ListEmptyComponent={
+        <Text style={[styles.empty, { color: c.textMuted }]}>
+          No service history yet. Tap Add service record to log the first one.
+        </Text>
+      }
+      // Destructive action at the very bottom, away from the everyday buttons.
+      ListFooterComponent={
+        <AppButton title="Delete vehicle" variant="danger" onPress={confirmDelete} loading={deleting} />
+      }
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, gap: 16 },
+  content: { padding: 16, gap: 12 }, // gap spaces the header, each record and the footer
+  header: { gap: 16 },
   banner: { textAlign: 'center', fontSize: 14 },
   photo: { width: '100%', height: 200, borderRadius: 12 },
   placeholder: { alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
   title: { fontSize: 22, fontWeight: '700' },
   card: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 8 },
+  cardTitle: { fontSize: 16, fontWeight: '700', paddingVertical: 8 },
   row: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, gap: 12 },
   label: { fontSize: 15 },
   value: { fontSize: 15, fontWeight: '600', flexShrink: 1, textAlign: 'right' },
   actions: { gap: 12 },
+  reminderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
+  reminderInfo: { flex: 1, gap: 2 },
+  reminderTitle: { fontSize: 15, fontWeight: '600' },
+  reminderDue: { fontSize: 14 },
+  pressed: { opacity: 0.7 },
+  sectionTitle: { fontSize: 17, fontWeight: '700' },
+  empty: { textAlign: 'center', fontSize: 15, paddingVertical: 16 },
 });
