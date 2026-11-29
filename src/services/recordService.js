@@ -13,6 +13,7 @@ import {
 import { db } from '../config/firebase';
 import { pickReminder } from '../utils/reminders';
 import { deleteImage } from './storageService';
+import { listVehicles } from './vehicleService';
 
 // Every service-record Firestore call lives here; screens never import firebase/firestore.
 // Path: users/{uid}/vehicles/{vehicleId}/records/{recordId}
@@ -84,6 +85,30 @@ export async function getHighestRecordMileage(uid, vehicleId) {
     query(recordsCol(uid, vehicleId), orderBy('mileage', 'desc'), limit(1)),
   );
   return snap.empty ? null : (snap.docs[0].data().mileage ?? null);
+}
+
+// Profile stats: how many cars, and what their records cost in total.
+// One listVehicles, then every car's records in parallel (one wait, not N).
+// costCount lets the screen show "—" instead of a misleading "0.00 €"
+// when nothing has a cost yet (same rule as VehicleDetails' Total spent).
+// Only `cost` is needed, so the docs aren't run through mapRecord.
+export async function getGarageStats(uid) {
+  const vehicles = await listVehicles(uid);
+  const snaps = await Promise.all(vehicles.map((v) => getDocs(recordsCol(uid, v.id))));
+
+  let totalCost = 0;
+  let costCount = 0;
+  for (const snap of snaps) {
+    for (const d of snap.docs) {
+      const { cost } = d.data();
+      // cost is optional (null); skip anything that isn't a number
+      if (typeof cost === 'number') {
+        totalCost += cost;
+        costCount += 1;
+      }
+    }
+  }
+  return { vehicleCount: vehicles.length, totalCost, costCount };
 }
 
 // POST: the record and the vehicle update go in ONE batch, so they land
