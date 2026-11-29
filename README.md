@@ -2,7 +2,7 @@
 
 A mobile app for tracking the status of your cars: maintenance, repairs, mileage and upcoming services.
 
-Built with **React Native (Expo)**, **React Navigation** and **Firebase** (Authentication + Cloud Firestore).
+Built with **React Native (Expo)**, **React Navigation** and **Firebase** (Authentication + Cloud Firestore + Cloud Storage).
 
 > 📦 **Android APK:** [Download from the EAS build page](https://expo.dev/accounts/ilyas_shepard/projects/garagebook/builds/796fc9c3-303a-44f1-9faa-ae6843f42777)
 
@@ -14,7 +14,7 @@ Built with **React Native (Expo)**, **React Navigation** and **Firebase** (Authe
 |---|---|
 | Framework | Expo SDK 58, React Native 0.88, React 19 (JavaScript) |
 | Navigation | React Navigation 7: Native Stack + Bottom Tabs |
-| Backend | Firebase Authentication (email/password), Cloud Firestore |
+| Backend | Firebase Authentication (email/password), Cloud Firestore, Cloud Storage (photos) |
 | Session storage | Firebase Auth persistence backed by `expo-secure-store` |
 | Native features | `expo-image-picker` (camera + gallery) |
 | Forms | React Hook Form |
@@ -26,7 +26,7 @@ Built with **React Native (Expo)**, **React Navigation** and **Firebase** (Authe
 
 - Node.js 20+ and npm
 - The **Expo Go** app on an Android/iOS device, or an Android emulator
-- A Firebase project
+- A Firebase project on the **Blaze** plan (Cloud Storage requires it; normal use stays inside the free allowance)
 
 ### 1. Install dependencies
 
@@ -53,8 +53,21 @@ npm install
    }
    ```
 
-4. Project settings → **Your apps** → add a **Web app** and copy its config.
-5. Copy `.env.example` to `.env` and fill in the values:
+4. **Storage** → Get started (a US region such as `us-west1` keeps it in the free allowance), then set these rules:
+
+   ```
+   rules_version = '2';
+   service firebase.storage {
+     match /b/{bucket}/o {
+       match /users/{userId}/{allPaths=**} {
+         allow read, write: if request.auth != null && request.auth.uid == userId;
+       }
+     }
+   }
+   ```
+
+5. Project settings → **Your apps** → add a **Web app** and copy its config.
+6. Copy `.env.example` to `.env` and fill in the values:
 
    ```bash
    cp .env.example .env
@@ -84,8 +97,8 @@ npx eas-cli@latest build -p android --profile preview
 ```
 src/
 ├── App.js                 # Providers (safe area, auth) + root navigator
-├── components/            # Reusable UI: AppButton, FormField, FormScreen, CenteredMessage, VehicleCard
-├── config/firebase.js     # Firebase app, Auth (secure persistence), Firestore
+├── components/            # Reusable UI: AppButton, FormField, FormScreen, CenteredMessage, VehicleCard, PhotoPicker
+├── config/firebase.js     # Firebase app, Auth (secure persistence), Firestore, Storage
 ├── contexts/AuthContext.js
 ├── hooks/                 # useThemeColors
 ├── navigation/            # RootNavigator, AuthStack, AppTabs, GarageStack
@@ -93,7 +106,7 @@ src/
 │   ├── auth/              # Login, Register
 │   ├── garage/            # VehicleList, VehicleDetails, RecordDetails, VehicleForm, RecordForm
 │   └── main/              # Upcoming, Profile
-├── services/              # Firestore data access, secure storage adapter
+├── services/              # Firestore data access, photo uploads (Storage), secure storage adapter
 ├── theme/                 # Colors
 └── utils/                 # Validation rules, auth error messages, constants (fuel types)
 ```
@@ -207,8 +220,8 @@ Because the app screens are not registered at all while logged out, they cannot 
       setsReminder, nextDueDate, nextDueMileage, createdAt
   ```
 
-- **Photos:** vehicle and receipt photos are uploaded to cloud storage, and their download URL is saved on the document.
-- Security rules allow each user to read and write only their own `users/{uid}` subtree.
+- **Cloud Storage:** vehicle and receipt photos are uploaded to `users/{uid}/photos/`, and their download URL is saved on the document. Replacing or removing a photo deletes the old file, and deleting a vehicle deletes its photo.
+- Firestore and Storage security rules allow each user to read and write only their own `users/{uid}` subtree.
 
 ## 7. Data Operations (CRUD)
 
@@ -274,7 +287,7 @@ All forms keep the focused field above the on-screen keyboard (also in landscape
 ### Usage Description
 
 - **Where is it used?** In the **Vehicle form** (vehicle photo) and the **Service record form** (receipt photo).
-- **What functionality does it provide?** The user chooses **Take photo** (camera) or **Choose from gallery**. The app asks for permission, lets the user crop the image, uploads it and saves its URL on the vehicle or record. The vehicle photo appears on the Garage list and the Vehicle Details screen. The receipt photo appears on Record Details, so the user keeps proof of each repair. If permission is denied, the app explains why it is needed and the form can still be saved without a photo.
+- **What functionality does it provide?** The user chooses **Take photo** (camera) or **Choose from gallery**. The app asks for permission, lets the user crop the image, uploads it and saves its URL on the vehicle or record. The vehicle photo appears on the Garage list and the Vehicle Details screen. The receipt photo appears on Record Details, so the user keeps proof of each repair. A **Remove photo** link clears it again. If permission is denied, the app explains why it is needed (with an **Open Settings** button when Android won't ask again), and the form can still be saved without a photo.
 
 ## 10. Typical User Flow
 
