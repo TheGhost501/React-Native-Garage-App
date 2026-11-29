@@ -97,7 +97,7 @@ npx eas-cli@latest build -p android --profile preview
 ```
 src/
 ├── App.js                 # Providers (safe area, auth) + root navigator
-├── components/            # Reusable UI: AppButton, FormField, FormScreen, CenteredMessage, VehicleCard, PhotoPicker
+├── components/            # Reusable UI: AppButton, FormField, DateField, FormScreen, CenteredMessage, VehicleCard, PhotoPicker
 ├── config/firebase.js     # Firebase app, Auth (secure persistence), Firestore, Storage
 ├── contexts/AuthContext.js
 ├── hooks/                 # useThemeColors
@@ -108,7 +108,7 @@ src/
 │   └── main/              # Upcoming, Profile
 ├── services/              # Firestore data access, photo uploads (Storage), secure storage adapter
 ├── theme/                 # Colors
-└── utils/                 # Validation rules, auth error messages, constants (fuel types)
+└── utils/                 # Validation rules, auth error messages, date formatting, constants (fuel types, record types and categories)
 ```
 
 ---
@@ -217,7 +217,7 @@ Because the app screens are not registered at all while logged out, they cannot 
       nextServiceDate, nextServiceMileage, nextServiceRecordId, createdAt, updatedAt
   users/{uid}/vehicles/{vehicleId}/records/{recordId}
       type, category, title, date, mileage, cost, notes, receiptPhotoUrl,
-      setsReminder, nextDueDate, nextDueMileage, createdAt
+      setsReminder, nextDueDate, nextDueMileage, createdAt, updatedAt
   ```
 
 - **Cloud Storage:** vehicle and receipt photos are uploaded to `users/{uid}/photos/`, and their download URL is saved on the document. Replacing or removing a photo deletes the old file, and deleting a vehicle deletes its photo.
@@ -245,7 +245,7 @@ Because the app screens are not registered at all while logged out, they cannot 
   - **Delete:** delete a service record (`deleteDoc`); delete a vehicle together with all its records (batch delete). Both ask for confirmation first.
 - **How is the UI updated after the change?** After a successful write the form navigates back, and the previous screen reloads its data when it regains focus, so the list and details always match Firestore. While saving, the submit button shows a spinner and is disabled to prevent double submissions.
 
-**Mileage rule:** a vehicle's `currentMileage` never decreases automatically. Adding or editing a record only raises it, and deleting a record does not lower it.
+**Mileage rule:** a vehicle's `currentMileage` never decreases automatically. Adding or editing a record only raises it, and deleting a record does not lower it. The user can lower it by editing the vehicle (e.g. to fix a typo), but not below the highest mileage of its service records.
 
 ## 8. Forms & Validation
 
@@ -263,13 +263,15 @@ Because the app screens are not registered at all while logged out, they cannot 
 - **Vehicle make / model:** required; 2–30 characters.
 - **Year:** required; whole number; between 1950 and next year.
 - **Plate number:** required; 4–10 characters; only letters, digits, spaces and dashes.
-- **Vehicle current mileage:** required; whole number; 0–2,000,000 km.
+- **Vehicle current mileage:** required; whole number; 0–2,000,000 km; when editing, not lower than the highest mileage of the vehicle's service records.
+- **Record title:** required; 3–60 characters (spaces at the ends don't count).
+- **Service date:** today or earlier (future dates can't be picked).
 - **Field with multiple validation rules:**
   - **Password:** required + at least 6 characters + must contain at least one digit.
   - **Confirm password:** required + must match the password.
   - **Record mileage:** required + whole number + not negative + at most 2,000,000 km.
-  - **Next due date** (when a reminder is on): required + must be after the service date.
-- **Cost:** optional; if filled, a number ≥ 0 with at most 2 decimals.
+  - **Next due date** (when a reminder is on): required + must be after the service date. Earlier days can't be picked, and the rule is checked again whenever the service date changes. When the reminder is off, these fields are hidden and never block saving.
+- **Cost:** optional; if filled, a number ≥ 0 with at most 2 decimals (a dot or a comma is accepted, e.g. `45.90` or `45,90`).
 
 Errors appear under each field once it has been touched, and for every invalid field when the form is submitted. The submit button shows a loading spinner while saving and ignores extra taps.
 
@@ -300,5 +302,5 @@ All forms keep the focused field above the on-screen keyboard (also in landscape
 ## 11. Error & Edge Case Handling
 
 - **Authentication errors:** Firebase error codes are mapped to clear messages shown on the form, for example "Wrong email or password" (`auth/invalid-credential`), "This email is already registered" (`auth/email-already-in-use`), "Too many attempts, try again later" (`auth/too-many-requests`) and "No internet connection" (`auth/network-request-failed`). The submit button shows a loading state while the request runs.
-- **Network or data errors:** Every screen that loads data has **loading**, **error** and **success** states. If loading fails, an error message with a **Retry** button is shown. If a pull-to-refresh fails while data is already on screen, the list stays visible and a short "Couldn't refresh" line appears above it. Failed saves or deletes show an alert and keep the form data so nothing is lost. If a vehicle or record no longer exists (e.g. deleted on another device), the details screen shows "Not found" and a button to go back. If the app starts without a Firebase configuration, it shows a setup message instead of crashing.
+- **Network or data errors:** Every screen that loads data has **loading**, **error** and **success** states. If loading fails, an error message with a **Retry** button is shown. If a pull-to-refresh fails while data is already on screen, the list stays visible and a short "Couldn't refresh" line appears above it. Failed saves or deletes show an alert (or, on the service record form, an error message above the Save button) and keep the form data so nothing is lost. If a vehicle or record no longer exists (e.g. deleted on another device), the details screen shows "Not found" and a button to go back. If the app starts without a Firebase configuration, it shows a setup message instead of crashing.
 - **Empty or missing data states:** An empty garage shows "No vehicles yet" with an **Add your first vehicle** button. A vehicle without records shows "No service history yet". The Upcoming tab shows "All caught up 🎉" when nothing is due. Missing optional data (no photo, no cost, no reminder) is shown with placeholders such as a default car icon or "Not set".
