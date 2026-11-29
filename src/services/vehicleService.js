@@ -84,7 +84,9 @@ export async function deleteVehicle(uid, id) {
   batch.delete(vehicleDoc(uid, id));
   await batch.commit();
 
-  // After the commit: a failed batch must leave the car and its photo untouched.
-  // Best-effort (never throws). Receipt photos join this in Phase 9.
-  await deleteImage(photoUrl);
+  // After the commit: a failed batch must leave the car and its photos untouched.
+  // The car photo and every receipt. deleteImage skips nulls and never throws,
+  // so Promise.all can't fail.
+  const receiptUrls = recordsSnap.docs.map((r) => r.data().receiptPhotoUrl);
+  await Promise.all([photoUrl, ...receiptUrls].map(deleteImage));
 }

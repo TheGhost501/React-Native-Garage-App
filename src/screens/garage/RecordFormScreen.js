@@ -54,8 +54,8 @@ export default function RecordFormScreen({ navigation, route }) {
   const c = useThemeColors();
   const { vehicleId } = route.params;
 
-  // The vehicle is needed for the mileage default and for the batch
-  // (createRecord compares against its currentMileage).
+  // The vehicle is needed for the mileage default and the name at the top.
+  // (createRecord reads it again itself, fresh, right before saving.)
   const [vehicle, setVehicle] = useState(null);
   const [loadingVehicle, setLoadingVehicle] = useState(true);
   const [loadFailed, setLoadFailed] = useState(null); // 'notFound' | 'error' | null
@@ -111,7 +111,7 @@ export default function RecordFormScreen({ navigation, route }) {
       const mileage = Number(values.mileage);
       const cost = values.cost.trim() ? Number(normalizeAmount(values.cost)) : null;
 
-      await createRecord(user.uid, vehicle, {
+      await createRecord(user.uid, vehicleId, {
         type: values.type,
         category: values.category,
         title: values.title.trim(),
