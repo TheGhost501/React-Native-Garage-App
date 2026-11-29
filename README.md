@@ -97,7 +97,7 @@ npx eas-cli@latest build -p android --profile preview
 ```
 src/
 ├── App.js                 # Providers (safe area, auth) + root navigator
-├── components/            # Reusable UI: AppButton, FormField, DateField, FormScreen, CenteredMessage, VehicleCard, PhotoPicker
+├── components/            # Reusable UI: AppButton, FormField, DateField, FormScreen, CenteredMessage, VehicleCard, RecordItem, PhotoPicker
 ├── config/firebase.js     # Firebase app, Auth (secure persistence), Firestore, Storage
 ├── contexts/AuthContext.js
 ├── hooks/                 # useThemeColors
@@ -108,7 +108,7 @@ src/
 │   └── main/              # Upcoming, Profile
 ├── services/              # Firestore data access, photo uploads (Storage), secure storage adapter
 ├── theme/                 # Colors
-└── utils/                 # Validation rules, auth error messages, date formatting, constants (fuel types, record types and categories)
+└── utils/                 # Validation rules, auth error messages, display formatting (dates, km, costs), the reminder rule, constants (fuel types, record types and categories)
 ```
 
 ---
@@ -142,8 +142,8 @@ GarageBook helps car owners keep a complete service history for each of their ve
   - **Upcoming**: services that are due soon or overdue across all vehicles, sorted by urgency
   - **Profile**: account email, number of vehicles, total amount spent, and Logout
 - **Details screens:**
-  - **Vehicle Details**: photo, make/model/year, plate, fuel type, current mileage, status, next service, total cost, and the vehicle's service history
-  - **Record Details**: type, category, date, mileage, cost, notes, receipt photo and reminder information of a single service record
+  - **Vehicle Details**: photo, make/model/year, plate, fuel type, current mileage, status, total spent, a **Reminders** card with every active reminder (soonest first), and the vehicle's service history
+  - **Record Details**: type, category, date, mileage, cost, notes, receipt photo (tap to view full screen) and reminder information of a single service record, including whether its reminder is the vehicle's next service or has been replaced by a newer one
 - **Create / Edit / Delete actions:**
   - **Vehicles:** add a new vehicle, edit its data (including the current mileage and photo), delete it (with confirmation; its records are deleted too)
   - **Service records:** add a record to a vehicle, edit it, delete it (with confirmation)
@@ -192,7 +192,7 @@ Because the app screens are not registered at all while logged out, they cannot 
 ### List / Overview Screen
 
 - **What type of data is displayed?** The **Garage** list (`FlatList`) shows the user's vehicles loaded from Firestore. Each card shows the photo, make and model, plate, current mileage and a colored status badge (OK / Due soon / Overdue). The **Vehicle Details** screen contains a second list: the vehicle's service records, newest first.
-- **How does the user interact with the list?** Tap a card to open its details, **pull down to refresh** the list from Firestore, and use the "+" button to add a new vehicle or record.
+- **How does the user interact with the list?** Tap a card to open its details, **pull down to refresh** the list from Firestore, use the "+" button to add a new vehicle, and **Add service record** on Vehicle Details to log a service.
 
 ### Details Screen
 
@@ -220,7 +220,7 @@ Because the app screens are not registered at all while logged out, they cannot 
       setsReminder, nextDueDate, nextDueMileage, createdAt, updatedAt
   ```
 
-- **Cloud Storage:** vehicle and receipt photos are uploaded to `users/{uid}/photos/`, and their download URL is saved on the document. Replacing or removing a photo deletes the old file, and deleting a vehicle deletes its photo.
+- **Cloud Storage:** vehicle and receipt photos are uploaded to `users/{uid}/photos/`, and their download URL is saved on the document. Replacing or removing a photo deletes the old file. Deleting a record deletes its receipt, and deleting a vehicle deletes its photo and all its receipts.
 - Firestore and Storage security rules allow each user to read and write only their own `users/{uid}` subtree.
 
 ## 7. Data Operations (CRUD)
@@ -229,23 +229,25 @@ Because the app screens are not registered at all while logged out, they cannot 
 
 - `VehicleList`: `getDocs` on `users/{uid}/vehicles`, ordered by creation date.
 - `VehicleDetails`: `getDoc` for the vehicle plus `getDocs` on its `records` subcollection, ordered by date.
-- `RecordDetails`: `getDoc` for a single record.
+- `RecordDetails`: `getDoc` for a single record, plus the vehicle's records to show whether its reminder is still active.
 - `Upcoming`: the user's vehicles that have a next service set, sorted by urgency.
 - All lists support pull-to-refresh and are reloaded when the screen regains focus.
 
 ### Create (POST)
 
 - **Add Vehicle** form → `addDoc` into `vehicles`.
-- **Add Record** form → a Firestore **`writeBatch`** that adds the record and updates the parent vehicle in one atomic operation (raises `currentMileage` if the record's mileage is higher, and stores the new next-service date/mileage when a reminder is set).
+- **Add Record** form → a Firestore **`writeBatch`** that adds the record and updates the parent vehicle in one atomic operation (raises `currentMileage` if the record's mileage is higher, and recalculates the vehicle's next service; see the reminder rule below).
 
 ### Update / Delete (Mutation)
 
 - **Which operation is implemented?** Both.
-  - **Update:** edit a vehicle (`updateDoc`), including its mileage and photo; edit a service record (batch update of the record and the vehicle's mileage/next service).
-  - **Delete:** delete a service record (`deleteDoc`); delete a vehicle together with all its records (batch delete). Both ask for confirmation first.
+  - **Update:** edit a vehicle (`updateDoc`), including its mileage and photo; edit a service record (batch update of the record and the vehicle's mileage and next service).
+  - **Delete:** delete a service record (a batch that deletes it and recalculates the vehicle's next service); delete a vehicle together with all its records (batch delete). Both ask for confirmation first.
 - **How is the UI updated after the change?** After a successful write the form navigates back, and the previous screen reloads its data when it regains focus, so the list and details always match Firestore. While saving, the submit button shows a spinner and is disabled to prevent double submissions.
 
 **Mileage rule:** a vehicle's `currentMileage` never decreases automatically. Adding or editing a record only raises it, and deleting a record does not lower it. The user can lower it by editing the vehicle (e.g. to fix a typo), but not below the highest mileage of its service records.
+
+**Reminder rule:** for each category (Oil change, Brakes, …) only the newest service counts: a newer oil change replaces the old oil-change reminder. Every such service with **Set reminder** on is an *active reminder*, so a car can have several. The vehicle's next service is the active reminder **due first**. It is recalculated from all the vehicle's records in the same batch whenever a record is added, edited or deleted, so deleting the record behind the next service makes the next active reminder take over.
 
 ## 8. Forms & Validation
 
@@ -271,7 +273,7 @@ Because the app screens are not registered at all while logged out, they cannot 
   - **Confirm password:** required + must match the password.
   - **Record mileage:** required + whole number + not negative + at most 2,000,000 km.
   - **Next due date** (when a reminder is on): required + must be after the service date. Earlier days can't be picked, and the rule is checked again whenever the service date changes. When the reminder is off, these fields are hidden and never block saving.
-- **Cost:** optional; if filled, a number ≥ 0 with at most 2 decimals (a dot or a comma is accepted, e.g. `45.90` or `45,90`).
+- **Cost:** optional; if filled, a number ≥ 0 with at most 2 decimals (a dot or a comma is accepted, e.g. `45.90` or `45,90`). Amounts are shown in euros (€).
 
 Errors appear under each field once it has been touched, and for every invalid field when the form is submitted. The submit button shows a loading spinner while saving and ignores extra taps.
 
@@ -289,7 +291,7 @@ All forms keep the focused field above the on-screen keyboard (also in landscape
 ### Usage Description
 
 - **Where is it used?** In the **Vehicle form** (vehicle photo) and the **Service record form** (receipt photo).
-- **What functionality does it provide?** The user chooses **Take photo** (camera) or **Choose from gallery**. The app asks for permission, lets the user crop the image, uploads it and saves its URL on the vehicle or record. The vehicle photo appears on the Garage list and the Vehicle Details screen. The receipt photo appears on Record Details, so the user keeps proof of each repair. A **Remove photo** link clears it again. If permission is denied, the app explains why it is needed (with an **Open Settings** button when Android won't ask again), and the form can still be saved without a photo.
+- **What functionality does it provide?** The user chooses **Take photo** (camera) or **Choose from gallery**. The app asks for permission, lets the user crop the image, uploads it and saves its URL on the vehicle or record. The vehicle photo appears on the Garage list and the Vehicle Details screen. The receipt photo (cropped in portrait) appears on Record Details, where tapping it opens it full screen, so the user keeps proof of each repair. A **Remove photo** link clears it again. If permission is denied, the app explains why it is needed (with an **Open Settings** button when Android won't ask again), and the form can still be saved without a photo.
 
 ## 10. Typical User Flow
 
