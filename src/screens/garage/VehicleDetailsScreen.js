@@ -27,6 +27,21 @@ export default function VehicleDetailsScreen({ navigation, route }) {
   const [error, setError] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Opened from Upcoming while another car's details were already showing:
+  // React Navigation reuses this screen and only swaps the params, so the state
+  // still holds the old car. Reset it during render (React's "adjust state when
+  // a prop changes" pattern): React throws away this render and re-renders with
+  // the reset state before painting anything, so the old car never shows.
+  // load() depends on vehicleId, so useFocusEffect fetches the new car.
+  const [shownId, setShownId] = useState(vehicleId);
+  if (shownId !== vehicleId) {
+    setShownId(vehicleId);
+    setVehicle(null);
+    setRecords([]);
+    setError(null);
+    setLoading(true); // → full-screen spinner until the new car loads
+  }
+
   // Same reload pattern as the list. getVehicle returns null when the doc is gone,
   // so a refresh after a console delete lands on "Vehicle not found".
   const load = useCallback(async () => {
@@ -55,11 +70,10 @@ export default function VehicleDetailsScreen({ navigation, route }) {
     }, [load]),
   );
 
-  // Header shows which car this is; falls back to the stack's "Vehicle".
+  // Header shows which car this is. No vehicle (loading another car, or not
+  // found) → back to the stack's default, never the previous car's name.
   useLayoutEffect(() => {
-    if (vehicle) {
-      navigation.setOptions({ title: `${vehicle.make} ${vehicle.model}` });
-    }
+    navigation.setOptions({ title: vehicle ? `${vehicle.make} ${vehicle.model}` : 'Vehicle' });
   }, [navigation, vehicle]);
 
   // Before any early return (rules of hooks). Recalculated only when records change.
